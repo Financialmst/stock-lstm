@@ -2,6 +2,9 @@ from flask import Flask
 from flask import jsonify
 
 from flask_cors import CORS
+from flask import request
+from agents.insights.insights import enrich
+from agents.portfolio_agent.portfolio import PortfolioAgent
 
 # --------------------------------
 # AGENTS
@@ -70,6 +73,8 @@ multitimeframe_agent = (
 probability_agent = ProbabilityAgent()
 
 llm_agent = LLMReasoningAgent()
+
+portfolio_agent = PortfolioAgent()
 
 # --------------------------------
 # ROOT ROUTE
@@ -208,6 +213,9 @@ def analyze_stock(ticker):
         "trend":
         prediction["trend"],
 
+        "up_probability":
+        prediction.get("up_probability"),
+
         # -----------------------------
         # SENTIMENT
         # -----------------------------
@@ -300,7 +308,19 @@ def analyze_stock(ticker):
 
     }
 
-    return jsonify(result)
+    return jsonify(enrich(result))
+
+@app.route("/portfolio", methods=["POST"])
+def portfolio():
+    body = request.get_json(force=True)
+    tickers = [t.strip().upper() for t in body.get("tickers", []) if t.strip()]
+    if len(tickers) < 2:
+        return jsonify({"error": "Provide at least 2 tickers"}), 400
+    try:
+        return jsonify(portfolio_agent.analyze_advanced(tickers, body.get("weights")))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 
 # --------------------------------
 # RUN SERVER

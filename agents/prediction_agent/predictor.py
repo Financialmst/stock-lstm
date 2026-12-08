@@ -197,3 +197,47 @@ class PredictionAgent:
             "volatility_probability": vol_result["high_vol_probability"],
             "volatility_confidence": vol_result["confidence"],
         }
+
+
+    def predict(self, ticker):
+        import yfinance as yf
+        from sklearn.preprocessing import MinMaxScaler
+        from agents.prediction_agent.indicators import add_technical_indicators
+
+        df = yf.download(ticker, period="5y", progress=False, auto_adjust=True)
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df = df.loc[:, ~df.columns.duplicated()].copy()
+        df["Close_yfin"] = df["Close"]
+        df = add_technical_indicators(df)
+        df["Return_1d"] = df["Close_yfin"].pct_change(1)
+        df["Return_5d"] = df["Close_yfin"].pct_change(5)
+        df["High_Low_range"] = (df["High"] - df["Low"]) / df["Close_yfin"]
+        df["Volume_Change"] = df["Volume"].pct_change()
+        df["Volume_SMA_ratio"] = df["Volume"] / df["Volume"].rolling(20).mean()
+        df = df.replace([np.inf, -np.inf], np.nan)
+        if (df["Volume"].fillna(0) == 0).all():
+            df["Volume_Change"] = 0.0
+            df["Volume_SMA_ratio"] = 0.0
+        cols = self.dir_config["feature_columns"]
+        seq_len = self.dir_config.get("sequence_length", 60)
+        df = df.dropna(subset=cols)
+        if len(df) < seq_len + 1:
+            raise ValueError("not enough price history for " + ticker)
+        scaler = MinMaxScaler().fit(df[cols].values)
+        window = scaler.transform(df[cols].values[-seq_len:])
+        prob = float(self.dir_model.predict(window[np.newaxis, :, :], verbose=0)[0][0])
+        current = float(df["Close"].iloc[-1])
+        predicted = current * (1 + (prob - 0.5) * 0.04)
+        trend = "BULLISH" if prob > 0.55 else "BEARISH" if prob < 0.45 else "NEUTRAL"
+        return {
+            "ticker": ticker,
+            "current_price": round(current, 2),
+            "predicted_price": round(predicted, 2),
+            "percent_change": round((predicted - current) / current * 100, 2),
+            "trend": trend,
+            "direction": "UP" if prob > 0.5 else "DOWN",
+            "up_probability": round(prob, 4),
+            "confidence": round(abs(prob - 0.5) * 2 * 100, 1),
+            "signal": "BUY" if prob > 0.55 else "SELL" if prob < 0.45 else "HOLD",
+        }

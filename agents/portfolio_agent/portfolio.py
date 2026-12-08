@@ -156,3 +156,7 @@ class PortfolioAgent:
             diversification
 
         }
+
+    def analyze_advanced(self, tickers, weights=None):
+        from agents.portfolio_agent.portfolio_analytics import run_portfolio
+        return run_portfolio(tickers, weights)
